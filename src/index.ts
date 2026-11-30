@@ -167,14 +167,7 @@ export default function (pi: ExtensionAPI) {
 		},
 		handler: async (args, ctx) => {
 			currentCwd = ctx.cwd;
-			const trimmed = args.trim();
-
-			if (trimmed && extractBulletPoints(trimmed).length > 0) {
-				enqueueBullets(ctx, trimmed, "input");
-				return;
-			}
-
-			let choice = trimmed.replace(/^@/, "");
+			let choice = args.trim().replace(/^@/, "");
 			if (!choice) {
 				if (!ctx.hasUI) {
 					ctx.ui.notify("Usage: /queue [paste|file.md]", "warning");
