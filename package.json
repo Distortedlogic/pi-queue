@@ -1,0 +1,44 @@
+{
+	"name": "pi-queue",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"keywords": [
+		"pi-package"
+	],
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Distortedlogic/pi-queue.git"
+	},
+	"engines": {
+		"node": ">=22.19.0"
+	},
+	"scripts": {
+		"check": "npm run typecheck && npm run lint && npm test",
+		"format": "biome check --write .",
+		"lint": "biome check .",
+		"test": "node --test test/e2e.test.ts",
+		"typecheck": "tsc --noEmit"
+	},
+	"files": [
+		"src",
+		"README.md"
+	],
+	"pi": {
+		"extensions": [
+			"./src/index.ts"
+		]
+	},
+	"dependencies": {
+		"marked": "18.3.0"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "1.7.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.9",
+		"@earendil-works/pi-coding-agent": "1.7.0",
+		"@types/node": "22.20.7",
+		"typescript": "7.0.2"
+	}
+}
