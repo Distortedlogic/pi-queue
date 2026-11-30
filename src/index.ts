@@ -19,6 +19,8 @@ import {
 } from "@earendil-works/pi-tui";
 import { marked, type Tokens } from "marked";
 
+const PASTE_OPTION = "__paste__";
+
 export function extractBulletPoints(markdown: string): string[] {
 	const bullets: string[] = [];
 	for (const token of marked.lexer(markdown)) {
@@ -41,7 +43,12 @@ async function findMarkdownFiles(cwd: string): Promise<string[]> {
 		.filter((line) => line.length > 0 && !line.startsWith("["));
 }
 
-async function selectMarkdownFile(ctx: ExtensionCommandContext, files: string[]): Promise<string | undefined> {
+async function selectSource(ctx: ExtensionCommandContext, files: string[]): Promise<string | undefined> {
+	const allItems: SelectItem[] = [
+		{ value: PASTE_OPTION, label: "Paste bullet points", description: "open editor" },
+		...files.map((file) => ({ value: file, label: file })),
+	];
+
 	return ctx.ui.custom<string | undefined>((tui, theme, keybindings, done) => {
 		const searchInput = new Input();
 		const listContainer = new Container();
@@ -49,28 +56,27 @@ async function selectMarkdownFile(ctx: ExtensionCommandContext, files: string[])
 
 		const updateList = (query: string) => {
 			listContainer.clear();
-			const matches = query ? fuzzyFilter(files, query, (file) => file) : files;
+			const matches = query ? fuzzyFilter(allItems, query, (item) => item.label) : allItems;
 			if (matches.length === 0) {
 				selectList = undefined;
 				listContainer.addChild(new Text(theme.fg("muted", "  No matching Markdown files"), 0, 0));
 				return;
 			}
-			const items: SelectItem[] = matches.map((file) => ({ value: file, label: file }));
-			const list = new SelectList(items, 10, getSelectListTheme());
+			const list = new SelectList(matches, 10, getSelectListTheme());
 			list.onSelect = (item) => done(item.value);
 			list.onCancel = () => done(undefined);
 			selectList = list;
 			listContainer.addChild(list);
 		};
 
-		class MarkdownFileSelector extends Container implements Focusable {
+		class QueueSourceSelector extends Container implements Focusable {
 			private isFocused = false;
 
 			constructor() {
 				super();
 				this.addChild(new DynamicBorder());
 				this.addChild(new Spacer(1));
-				this.addChild(new Text(theme.fg("accent", theme.bold("Queue Markdown file")), 1, 0));
+				this.addChild(new Text(theme.fg("accent", theme.bold("Queue Markdown")), 1, 0));
 				this.addChild(new Spacer(1));
 				this.addChild(searchInput);
 				this.addChild(new Spacer(1));
@@ -111,13 +117,31 @@ async function selectMarkdownFile(ctx: ExtensionCommandContext, files: string[])
 			}
 		}
 
-		return new MarkdownFileSelector();
+		return new QueueSourceSelector();
 	});
 }
 
 export default function (pi: ExtensionAPI) {
 	let currentCwd = process.cwd();
 	let pending: string[] = [];
+
+	const enqueueBullets = (ctx: ExtensionCommandContext, markdown: string, source: string) => {
+		const bullets = extractBulletPoints(markdown);
+		if (bullets.length === 0) {
+			ctx.ui.notify(`No bullet points found in ${source}`, "warning");
+			return;
+		}
+		if (ctx.isIdle()) {
+			const [first, ...rest] = bullets;
+			pending = rest;
+			pi.sendUserMessage(first, { deliverAs: "followUp", expandPromptTemplates: true });
+		} else {
+			for (const bullet of bullets) {
+				pi.sendUserMessage(bullet, { deliverAs: "followUp", expandPromptTemplates: true });
+			}
+		}
+		ctx.ui.notify(`Queued ${bullets.length} message(s) from ${source}`, "info");
+	};
 
 	pi.on("session_start", (_event, ctx) => {
 		currentCwd = ctx.cwd;
@@ -130,48 +154,50 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("queue", {
-		description: "Queue bullet points from a Markdown file: /queue [file.md]",
+		description: "Queue Markdown bullet points from a file or pasted text: /queue [paste|file.md]",
 		getArgumentCompletions: async (prefix) => {
 			const files = await findMarkdownFiles(currentCwd);
+			const candidates = [
+				{ value: "paste", label: "paste", description: "Paste bullet points in editor" },
+				...files.map((file) => ({ value: file, label: file })),
+			];
 			const query = prefix.trim().replace(/^@/, "");
-			const matches = query ? fuzzyFilter(files, query, (file) => file) : files;
-			return matches.length > 0 ? matches.map((file) => ({ value: file, label: file })) : null;
+			const matches = query ? fuzzyFilter(candidates, query, (item) => item.label) : candidates;
+			return matches.length > 0 ? matches : null;
 		},
 		handler: async (args, ctx) => {
 			currentCwd = ctx.cwd;
-			let filePath = args.trim().replace(/^@/, "");
-			if (!filePath) {
-				if (!ctx.hasUI) {
-					ctx.ui.notify("Usage: /queue <file.md>", "warning");
-					return;
-				}
-				const files = await findMarkdownFiles(ctx.cwd);
-				if (files.length === 0) {
-					ctx.ui.notify("No Markdown files found.", "warning");
-					return;
-				}
-				const selected = await selectMarkdownFile(ctx, files);
-				if (!selected) return;
-				filePath = selected;
-			}
+			const trimmed = args.trim();
 
-			const bullets = extractBulletPoints(await readFile(resolve(ctx.cwd, filePath), "utf8"));
-			if (bullets.length === 0) {
-				ctx.ui.notify(`No bullet points found in ${filePath}`, "warning");
+			if (trimmed && extractBulletPoints(trimmed).length > 0) {
+				enqueueBullets(ctx, trimmed, "input");
 				return;
 			}
 
-			if (ctx.isIdle()) {
-				const [first, ...rest] = bullets;
-				pending = rest;
-				pi.sendUserMessage(first, { deliverAs: "followUp", expandPromptTemplates: true });
-			} else {
-				for (const bullet of bullets) {
-					pi.sendUserMessage(bullet, { deliverAs: "followUp", expandPromptTemplates: true });
+			let choice = trimmed.replace(/^@/, "");
+			if (!choice) {
+				if (!ctx.hasUI) {
+					ctx.ui.notify("Usage: /queue [paste|file.md]", "warning");
+					return;
 				}
+				const files = await findMarkdownFiles(ctx.cwd);
+				choice = files.length > 0 ? ((await selectSource(ctx, files)) ?? "") : PASTE_OPTION;
+				if (!choice) return;
 			}
 
-			ctx.ui.notify(`Queued ${bullets.length} message(s) from ${filePath}`, "info");
+			if (choice === "paste" || choice === PASTE_OPTION) {
+				if (!ctx.hasUI) {
+					ctx.ui.notify("Paste mode requires interactive UI.", "warning");
+					return;
+				}
+				const pasted = await ctx.ui.editor("Paste bullet points to queue");
+				if (!pasted?.trim()) return;
+				enqueueBullets(ctx, pasted, "pasted text");
+				return;
+			}
+
+			const content = await readFile(resolve(ctx.cwd, choice), "utf8");
+			enqueueBullets(ctx, content, choice);
 		},
 	});
 }
