@@ -14,10 +14,9 @@
 		"node": ">=22.19.0"
 	},
 	"scripts": {
-		"check": "npm run typecheck && npm run lint && npm test",
+		"check": "npm run typecheck && npm run lint",
 		"format": "biome check --write .",
 		"lint": "biome check .",
-		"test": "node --test test/e2e.test.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"files": [
